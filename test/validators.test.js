@@ -118,6 +118,22 @@ describe("sanitizeString", () => {
     const result = sanitizeString(input);
     assert.equal(result.length, 1000);
   });
+
+  test("strips backspace (0x08), vertical tab (0x0B), form feed (0x0C)", () => {
+    assert.equal(sanitizeString("a\x08b\x0Bc\x0Cd"), "abcd");
+  });
+
+  test("strips shift-out (0x0E) through unit-separator (0x1F)", () => {
+    assert.equal(sanitizeString("a\x0Eb\x1Fc"), "abc");
+  });
+
+  test("returns empty string when input is only control characters", () => {
+    assert.equal(sanitizeString("\x00\x01\x02\x7F"), "");
+  });
+
+  test("truncates to empty string when maxLength is 0", () => {
+    assert.equal(sanitizeString("hello", 0), "");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -193,6 +209,60 @@ describe("parsePositiveInt", () => {
     assert.deepEqual(parsePositiveInt(-1), { valid: false, value: null });
     assert.deepEqual(parsePositiveInt(0), { valid: true, value: 0 });
   });
+
+  test("rejects whitespace-only string (would coerce to 0 via Number())", () => {
+    assert.deepEqual(parsePositiveInt("   "), { valid: false, value: null });
+    assert.deepEqual(parsePositiveInt("\t\n"), { valid: false, value: null });
+  });
+
+  test("parses string '0' as valid zero", () => {
+    assert.deepEqual(parsePositiveInt("0"), { valid: true, value: 0 });
+  });
+
+  test("rejects negative numeric string by default min", () => {
+    assert.deepEqual(parsePositiveInt("-5"), { valid: false, value: null });
+  });
+
+  test("parses numeric string with surrounding whitespace", () => {
+    assert.deepEqual(parsePositiveInt("  42  "), { valid: true, value: 42 });
+  });
+
+  test("rejects floating-point numeric string", () => {
+    assert.deepEqual(parsePositiveInt("3.14"), { valid: false, value: null });
+  });
+
+  test("rejects 'Infinity' and 'NaN' strings", () => {
+    assert.deepEqual(parsePositiveInt("Infinity"), { valid: false, value: null });
+    assert.deepEqual(parsePositiveInt("NaN"), { valid: false, value: null });
+  });
+
+  test("accepts hexadecimal numeric string (Number() parses 0x prefix)", () => {
+    assert.deepEqual(parsePositiveInt("0x10"), { valid: true, value: 16 });
+  });
+
+  test("accepts scientific-notation numeric string (Number() parses exponent)", () => {
+    assert.deepEqual(parsePositiveInt("1e2"), { valid: true, value: 100 });
+  });
+
+  test("rejects array input (typeof object, not a valid number)", () => {
+    assert.deepEqual(parsePositiveInt([]), { valid: false, value: null });
+    assert.deepEqual(parsePositiveInt([42]), { valid: false, value: null });
+  });
+
+  test("enforces combined min and max constraints", () => {
+    assert.deepEqual(
+      parsePositiveInt(5, { min: 1, max: 10 }),
+      { valid: true, value: 5 },
+    );
+    assert.deepEqual(
+      parsePositiveInt(0, { min: 1, max: 10 }),
+      { valid: false, value: null },
+    );
+    assert.deepEqual(
+      parsePositiveInt(15, { min: 1, max: 10 }),
+      { valid: false, value: null },
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -252,5 +322,19 @@ describe("mergeConfig", () => {
   test("handles empty base with override", () => {
     const result = mergeConfig({}, { a: 1 });
     assert.deepEqual(result, { a: 1 });
+  });
+
+  test("performs shallow merge — nested objects are replaced, not deep-merged", () => {
+    const base = { nested: { a: 1, b: 2 } };
+    const override = { nested: { c: 3 } };
+    const result = mergeConfig(base, override);
+    assert.deepEqual(result, { nested: { c: 3 } });
+  });
+
+  test("ignores non-object override (false, 0, string) and returns copy of base", () => {
+    const base = { a: 1 };
+    assert.deepEqual(mergeConfig(base, false), { a: 1 });
+    assert.deepEqual(mergeConfig(base, 0), { a: 1 });
+    assert.deepEqual(mergeConfig(base, "str"), { a: 1 });
   });
 });
