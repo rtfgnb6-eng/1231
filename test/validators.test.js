@@ -70,6 +70,14 @@ describe("validateEmail", () => {
     const result = validateEmail(`${local}@b.com`);
     assert.equal(result.valid, true);
   });
+
+  test("rejects email with empty local part", () => {
+    assert.deepEqual(validateEmail("@b.com"), { valid: false, normalized: null });
+  });
+
+  test("rejects email with leading-dot domain (no hostname before TLD)", () => {
+    assert.deepEqual(validateEmail("a@.com"), { valid: false, normalized: null });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -133,6 +141,12 @@ describe("sanitizeString", () => {
 
   test("truncates to empty string when maxLength is 0", () => {
     assert.equal(sanitizeString("hello", 0), "");
+  });
+
+  test("strips control characters before applying maxLength (order matters)", () => {
+    // Control char at index 0: strip-then-truncate yields "ab", whereas
+    // truncate-then-strip would yield "" (the leading NUL survives slicing).
+    assert.equal(sanitizeString("\x00abc", 2), "ab");
   });
 });
 
@@ -262,6 +276,25 @@ describe("parsePositiveInt", () => {
       parsePositiveInt(15, { min: 1, max: 10 }),
       { valid: false, value: null },
     );
+  });
+
+  test("treats null options as no constraints instead of throwing", () => {
+    // Without null-safe access, `options.min` throws a TypeError. A caller
+    // with a nullable options object must not crash this trust-boundary parser.
+    assert.deepEqual(parsePositiveInt(5, null), { valid: true, value: 5 });
+    assert.deepEqual(parsePositiveInt(-1, null), { valid: false, value: null });
+  });
+
+  test("rejects strings with embedded non-numeric characters", () => {
+    // Number("42abc") -> NaN and Number("4 2") -> NaN; both must be rejected
+    // so trailing garbage or pasted whitespace inside a value can't slip in.
+    assert.deepEqual(parsePositiveInt("42abc"), { valid: false, value: null });
+    assert.deepEqual(parsePositiveInt("4 2"), { valid: false, value: null });
+  });
+
+  test("accepts explicit positive sign and leading zeros via Number() coercion", () => {
+    assert.deepEqual(parsePositiveInt("+5"), { valid: true, value: 5 });
+    assert.deepEqual(parsePositiveInt("007"), { valid: true, value: 7 });
   });
 });
 
