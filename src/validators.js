@@ -62,8 +62,8 @@ export function sanitizeString(value, maxLength = 1000) {
  * @returns {{ valid: boolean, value: number|null }}
  */
 export function parsePositiveInt(value, options = {}) {
-  const min = typeof options.min === "number" ? options.min : 0;
-  const max = typeof options.max === "number" ? options.max : Infinity;
+  const min = typeof options?.min === "number" ? options.min : 0;
+  const max = typeof options?.max === "number" ? options.max : Infinity;
 
   if (value === null || value === undefined) {
     return { valid: false, value: null };
