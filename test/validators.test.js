@@ -78,6 +78,23 @@ describe("validateEmail", () => {
   test("rejects email with leading-dot domain (no hostname before TLD)", () => {
     assert.deepEqual(validateEmail("a@.com"), { valid: false, normalized: null });
   });
+
+  test("rejects embedded newlines, tabs, and carriage returns (CRLF injection guard)", () => {
+    // Whitespace inside the local part is excluded by [^\s@]+. Locking this in
+    // prevents a future regex relaxation from letting line breaks into a value
+    // that may later flow into SMTP headers or log lines.
+    assert.deepEqual(validateEmail("a\nb@c.com"), { valid: false, normalized: null });
+    assert.deepEqual(validateEmail("a\tb@c.com"), { valid: false, normalized: null });
+    assert.deepEqual(validateEmail("a\rb@c.com"), { valid: false, normalized: null });
+  });
+
+  test("rejects array and boolean inputs (non-string trust-boundary types)", () => {
+    // Arrays and booleans commonly appear in loosely-typed JSON payloads and
+    // must not slip past the typeof string guard at a trust boundary.
+    assert.deepEqual(validateEmail(["a@b.com"]), { valid: false, normalized: null });
+    assert.deepEqual(validateEmail(true), { valid: false, normalized: null });
+    assert.deepEqual(validateEmail(false), { valid: false, normalized: null });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -296,6 +313,43 @@ describe("parsePositiveInt", () => {
     assert.deepEqual(parsePositiveInt("+5"), { valid: true, value: 5 });
     assert.deepEqual(parsePositiveInt("007"), { valid: true, value: 7 });
   });
+
+  test("negative min option allows negative integers (positive semantics depend on min)", () => {
+    // The name says "positive", but a caller-supplied negative min widens the
+    // accepted range below zero. Pin this contract so a refactor of the min/max
+    // logic cannot silently break callers that rely on negative ranges.
+    assert.deepEqual(parsePositiveInt(-5, { min: -10 }), { valid: true, value: -5 });
+    assert.deepEqual(parsePositiveInt(-10, { min: -10 }), { valid: true, value: -10 });
+    assert.deepEqual(parsePositiveInt(-11, { min: -10 }), { valid: false, value: null });
+  });
+
+  test("inverted min > max range rejects every value (empty range)", () => {
+    // When min exceeds max the accepted range is empty; the comparison logic
+    // (num < min || num > max) must reject all inputs, never silently allow one.
+    assert.deepEqual(parsePositiveInt(7, { min: 10, max: 5 }), { valid: false, value: null });
+    assert.deepEqual(parsePositiveInt(100, { min: 10, max: 5 }), { valid: false, value: null });
+    assert.deepEqual(parsePositiveInt(3, { min: 10, max: 5 }), { valid: false, value: null });
+  });
+
+  test("accepts Number.MAX_SAFE_INTEGER (safe integer upper bound)", () => {
+    // Very large integers (e.g. database IDs, counts) must round-trip without
+    // being rejected as non-finite or non-integer.
+    assert.deepEqual(
+      parsePositiveInt(Number.MAX_SAFE_INTEGER),
+      { valid: true, value: Number.MAX_SAFE_INTEGER },
+    );
+    assert.deepEqual(
+      parsePositiveInt("9007199254740991"),
+      { valid: true, value: 9007199254740991 },
+    );
+  });
+
+  test("accepts trailing-dot numeric string via Number() coercion", () => {
+    // Number("5.") === 5, so a malformed trailing decimal point is accepted as
+    // the integer 5. Documents this coercion edge so any future stricter
+    // parsing is a deliberate, detected change rather than a silent one.
+    assert.deepEqual(parsePositiveInt("5."), { valid: true, value: 5 });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -369,5 +423,18 @@ describe("mergeConfig", () => {
     assert.deepEqual(mergeConfig(base, false), { a: 1 });
     assert.deepEqual(mergeConfig(base, 0), { a: 1 });
     assert.deepEqual(mergeConfig(base, "str"), { a: 1 });
+  });
+
+  test("ignores inherited prototype properties, merging only own enumerable keys", () => {
+    // The JSDoc promises only own enumerable properties are merged. Verifying
+    // this prevents inherited fields (e.g. from a subclass instance used as an
+    // override) from leaking into the merged config.
+    const override = Object.create(
+      { inherited: "should-not-leak" },
+      { own: { value: "keep", enumerable: true } },
+    );
+    const result = mergeConfig({ a: 1 }, override);
+    assert.deepEqual(result, { a: 1, own: "keep" });
+    assert.equal(result.inherited, undefined);
   });
 });
