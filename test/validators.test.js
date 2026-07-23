@@ -70,6 +70,23 @@ describe("validateEmail", () => {
     const result = validateEmail(`${local}@b.com`);
     assert.equal(result.valid, true);
   });
+
+  test("rejects email at exactly 255 characters (one over limit)", () => {
+    // 249 local + 1 (@) + 5 (b.com) = 255
+    const local = "a".repeat(249);
+    assert.deepEqual(
+      validateEmail(`${local}@b.com`),
+      { valid: false, normalized: null },
+    );
+  });
+
+  test("rejects email with empty local part", () => {
+    assert.deepEqual(validateEmail("@b.com"), { valid: false, normalized: null });
+  });
+
+  test("rejects email with empty domain part", () => {
+    assert.deepEqual(validateEmail("a@"), { valid: false, normalized: null });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -117,6 +134,10 @@ describe("sanitizeString", () => {
     const input = "y".repeat(1001);
     const result = sanitizeString(input);
     assert.equal(result.length, 1000);
+  });
+
+  test("returns empty string when input is entirely control characters", () => {
+    assert.equal(sanitizeString("\x00\x01\x02\x07\x7F"), "");
   });
 });
 
@@ -193,6 +214,45 @@ describe("parsePositiveInt", () => {
     assert.deepEqual(parsePositiveInt(-1), { valid: false, value: null });
     assert.deepEqual(parsePositiveInt(0), { valid: true, value: 0 });
   });
+
+  test("accepts whitespace-padded numeric strings", () => {
+    assert.deepEqual(parsePositiveInt("  42  "), { valid: true, value: 42 });
+  });
+
+  test("accepts plus-prefixed numeric strings", () => {
+    assert.deepEqual(parsePositiveInt("+5"), { valid: true, value: 5 });
+  });
+
+  test("accepts non-decimal numeric string coercions", () => {
+    // Number() parses hex, scientific notation, and float-form integers.
+    // These are surprising at trust boundaries; lock the behavior so a
+    // regression to stricter parsing is caught deliberately.
+    assert.deepEqual(parsePositiveInt("0x10"), { valid: true, value: 16 });
+    assert.deepEqual(parsePositiveInt("1e3"), { valid: true, value: 1000 });
+    assert.deepEqual(parsePositiveInt("5.0"), { valid: true, value: 5 });
+  });
+
+  test("accepts very large safe integers", () => {
+    assert.deepEqual(
+      parsePositiveInt(Number.MAX_SAFE_INTEGER),
+      { valid: true, value: Number.MAX_SAFE_INTEGER },
+    );
+  });
+
+  test("enforces both min and max constraints together", () => {
+    assert.deepEqual(
+      parsePositiveInt(5, { min: 1, max: 10 }),
+      { valid: true, value: 5 },
+    );
+    assert.deepEqual(
+      parsePositiveInt(0, { min: 1, max: 10 }),
+      { valid: false, value: null },
+    );
+    assert.deepEqual(
+      parsePositiveInt(11, { min: 1, max: 10 }),
+      { valid: false, value: null },
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -252,5 +312,31 @@ describe("mergeConfig", () => {
   test("handles empty base with override", () => {
     const result = mergeConfig({}, { a: 1 });
     assert.deepEqual(result, { a: 1 });
+  });
+
+  test("preserves falsy override values (0, false, empty string)", () => {
+    // Only `undefined` is skipped; falsy values are legitimate overrides.
+    // A regression to a truthiness check would silently drop these.
+    assert.deepEqual(mergeConfig({ a: 1 }, { a: 0 }), { a: 0 });
+    assert.deepEqual(mergeConfig({ a: 1 }, { a: false }), { a: false });
+    assert.deepEqual(mergeConfig({ a: 1 }, { a: "" }), { a: "" });
+  });
+
+  test("performs shallow merge — nested objects are replaced, not deep-merged", () => {
+    const base = { nested: { x: 1, y: 2 } };
+    const override = { nested: { y: 99 } };
+    const result = mergeConfig(base, override);
+    assert.deepEqual(result, { nested: { y: 99 } });
+    assert.notEqual(result.nested, base.nested);
+  });
+
+  test("ignores null override despite typeof null === 'object'", () => {
+    const result = mergeConfig({ a: 1, b: 2 }, null);
+    assert.deepEqual(result, { a: 1, b: 2 });
+  });
+
+  test("ignores non-object override values (string, number)", () => {
+    assert.deepEqual(mergeConfig({ a: 1 }, "str"), { a: 1 });
+    assert.deepEqual(mergeConfig({ a: 1 }, 42), { a: 1 });
   });
 });
