@@ -70,6 +70,27 @@ describe("validateEmail", () => {
     const result = validateEmail(`${local}@b.com`);
     assert.equal(result.valid, true);
   });
+
+  test("accepts plus addressing in local part", () => {
+    const result = validateEmail("alice+tag@example.com");
+    assert.equal(result.valid, true);
+    assert.equal(result.normalized, "alice+tag@example.com");
+  });
+
+  test("accepts dots in local part", () => {
+    const result = validateEmail("alice.bob@example.com");
+    assert.equal(result.valid, true);
+    assert.equal(result.normalized, "alice.bob@example.com");
+  });
+
+  test("accepts hyphens and underscores in local part", () => {
+    assert.equal(validateEmail("a-b@c.com").valid, true);
+    assert.equal(validateEmail("a_b@c.com").valid, true);
+  });
+
+  test("rejects emails containing tab characters", () => {
+    assert.deepEqual(validateEmail("a\t@b.com"), { valid: false, normalized: null });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -117,6 +138,14 @@ describe("sanitizeString", () => {
     const input = "y".repeat(1001);
     const result = sanitizeString(input);
     assert.equal(result.length, 1000);
+  });
+
+  test("truncates to empty string when maxLength is 0", () => {
+    assert.equal(sanitizeString("hello", 0), "");
+  });
+
+  test("returns empty string when input is only control characters", () => {
+    assert.equal(sanitizeString("\x00\x01\x02"), "");
   });
 });
 
@@ -193,6 +222,52 @@ describe("parsePositiveInt", () => {
     assert.deepEqual(parsePositiveInt(-1), { valid: false, value: null });
     assert.deepEqual(parsePositiveInt(0), { valid: true, value: 0 });
   });
+
+  test("does not throw on Symbol input (trust-boundary safety)", () => {
+    // Number(Symbol()) throws TypeError; the function must return invalid
+    // instead of propagating the exception to the caller.
+    assert.deepEqual(parsePositiveInt(Symbol("x")), { valid: false, value: null });
+  });
+
+  test("accepts whitespace-padded numeric strings", () => {
+    assert.deepEqual(parsePositiveInt(" 42 "), { valid: true, value: 42 });
+  });
+
+  test("accepts hex-notation strings (Number() coercion)", () => {
+    assert.deepEqual(parsePositiveInt("0xFF"), { valid: true, value: 255 });
+  });
+
+  test("accepts exponential-notation strings (Number() coercion)", () => {
+    assert.deepEqual(parsePositiveInt("1e2"), { valid: true, value: 100 });
+  });
+
+  test("rejects float strings", () => {
+    assert.deepEqual(parsePositiveInt("3.14"), { valid: false, value: null });
+  });
+
+  test("rejects negative numeric strings by default (min=0)", () => {
+    assert.deepEqual(parsePositiveInt("-5"), { valid: false, value: null });
+  });
+
+  test("accepts BigInt values that convert to safe integers", () => {
+    assert.deepEqual(parsePositiveInt(42n), { valid: true, value: 42 });
+  });
+
+  test("rejects arrays (objects with typeof 'object')", () => {
+    assert.deepEqual(parsePositiveInt([42]), { valid: false, value: null });
+    assert.deepEqual(parsePositiveInt([]), { valid: false, value: null });
+  });
+
+  test("rejects all values when min > max", () => {
+    assert.deepEqual(
+      parsePositiveInt(5, { min: 10, max: 3 }),
+      { valid: false, value: null },
+    );
+    assert.deepEqual(
+      parsePositiveInt(2, { min: 10, max: 3 }),
+      { valid: false, value: null },
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -252,5 +327,26 @@ describe("mergeConfig", () => {
   test("handles empty base with override", () => {
     const result = mergeConfig({}, { a: 1 });
     assert.deepEqual(result, { a: 1 });
+  });
+
+  test("performs shallow merge — nested objects are replaced, not deep-merged", () => {
+    const base = { config: { x: 1, y: 2 } };
+    const override = { config: { y: 99 } };
+    const result = mergeConfig(base, override);
+    assert.deepEqual(result, { config: { y: 99 } });
+  });
+
+  test("returns copy of base when override is null", () => {
+    const base = { a: 1, b: 2 };
+    const result = mergeConfig(base, null);
+    assert.deepEqual(result, { a: 1, b: 2 });
+    assert.notEqual(result, base);
+  });
+
+  test("returns copy of base when override is a non-object primitive", () => {
+    const base = { a: 1 };
+    const result = mergeConfig(base, "not-an-object");
+    assert.deepEqual(result, { a: 1 });
+    assert.notEqual(result, base);
   });
 });

@@ -69,8 +69,14 @@ export function parsePositiveInt(value, options = {}) {
     return { valid: false, value: null };
   }
 
-  // Accept numbers or numeric strings only — reject booleans, objects, etc.
-  if (typeof value === "boolean" || typeof value === "object") {
+  // Accept numbers or numeric strings only — reject booleans, objects,
+  // symbols, etc. Symbol must be excluded because Number(Symbol()) throws
+  // a TypeError, violating the safe-parse contract.
+  if (
+    typeof value === "boolean" ||
+    typeof value === "object" ||
+    typeof value === "symbol"
+  ) {
     return { valid: false, value: null };
   }
 
